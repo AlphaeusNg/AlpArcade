@@ -1263,3 +1263,10 @@ Validation: full npm gate and all 61 Chromium journeys passed, including the ext
 Last-run sharing checks the legacy copy result, cleans up temporary fields in all paths and restores focus. A false result or exception now offers the share text for manual copying without claiming it reached the clipboard. Version 2026.10.17.1.
 
 Validation: full npm gate and all 63 Chromium journeys passed, including false-return and throwing clipboard fallback regressions.
+
+
+## 2026-11-04 — Keep the music dock open during composed Escape
+
+The dock Escape handler now respects input-method composition, legacy key-code 229, consumed events and Ctrl/Meta/Alt chords. Ordinary Escape still closes the dock through the existing audio-preserving path. Version 2026.11.04.1.
+
+Validation: a Chromium regression reproduced the unexpected close before the fix. Complete unit/static and Chromium gates passed, including composition, consumed keys, modifier chords and ordinary Escape.

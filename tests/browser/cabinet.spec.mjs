@@ -1450,3 +1450,21 @@ for (const failure of ["false", "throw"]) {
     await expect(button).toBeFocused();
   });
 }
+
+
+test("music dock preserves composition and consumed Escape keys", async ({ page }) => {
+  await page.goto("/");
+  const tab = page.locator("#music-dock-tab");
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-expanded", "true");
+  for (const extra of [{isComposing:true}, {keyCode:229}, {ctrlKey:true}, {metaKey:true}, {altKey:true}, {prevented:true}]) {
+    await tab.evaluate((element, extra) => {
+      const event = new KeyboardEvent("keydown", {key:"Escape",bubbles:true,cancelable:true,...extra});
+      if (extra.prevented) event.preventDefault();
+      element.dispatchEvent(event);
+    }, extra);
+    await expect(tab).toHaveAttribute("aria-expanded", "true");
+  }
+  await tab.press("Escape");
+  await expect(tab).toHaveAttribute("aria-expanded", "false");
+});
