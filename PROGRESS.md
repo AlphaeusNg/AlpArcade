@@ -1270,3 +1270,9 @@ Validation: full npm gate and all 63 Chromium journeys passed, including false-r
 The dock Escape handler now respects input-method composition, legacy key-code 229, consumed events and Ctrl/Meta/Alt chords. Ordinary Escape still closes the dock through the existing audio-preserving path. Version 2026.11.04.1.
 
 Validation: a Chromium regression reproduced the unexpected close before the fix. Complete unit/static and Chromium gates passed, including composition, consumed keys, modifier chords and ordinary Escape.
+
+## 2026-11-05 — Keep composed keys from opening a cabinet
+
+Cabinet Enter/Space activation ignores input-method composition, legacy key-code 229, consumed events and Ctrl/Meta/Alt chords. Ordinary keyboard activation still opens the cabinet through the existing lock checks. Version 2026.11.05.1.
+
+Validation: the new Chromium regression fails against the original handler and passes with the guard. Full unit/static gate and all 65 Chromium journeys passed; the focused activation regression passed again after before/after reproduction. Syntax and whitespace checks passed.

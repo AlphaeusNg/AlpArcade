@@ -1731,6 +1731,7 @@
       openGame(id);
     });
     card.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         if (cabinetIsLocked(id)) {

@@ -1468,3 +1468,24 @@ test("music dock preserves composition and consumed Escape keys", async ({ page 
   await tab.press("Escape");
   await expect(tab).toHaveAttribute("aria-expanded", "false");
 });
+
+
+test("cabinet activation respects composed, consumed and browser shortcut keys", async ({ page }) => {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const cabinet = page.locator('[data-game="tictactoe"]');
+  for (const key of ["Enter", " "]) {
+    for (const options of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { consumed: true }]) {
+      const prevented = await cabinet.evaluate((node, { key, options }) => {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+        if (options.consumed) event.preventDefault();
+        node.dispatchEvent(event);
+        return event.defaultPrevented;
+      }, { key, options });
+      expect(prevented).toBe(!!options.consumed);
+      await expect(page.locator("#play-view")).toBeHidden();
+    }
+  }
+  await cabinet.press("Enter");
+  await expect(page).toHaveURL(/#play\/tictactoe$/);
+  await expect(page.locator("#play-view")).toBeVisible();
+});
