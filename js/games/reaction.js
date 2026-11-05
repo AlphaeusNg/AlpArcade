@@ -67,6 +67,7 @@
           mode = Number(btn.dataset.m);
           ArcadeSFX?.click();
           paintModes();
+          modesEl.querySelector(`[data-m="${mode}"]`)?.focus({ preventScroll: true });
           setText(
             hintEl,
             mode === 2 ? "Chaos: ignore orange flashes — only green counts." : "Wait for green."
@@ -173,17 +174,7 @@
     }
 
     pad.addEventListener("click", onPad);
-    // Space / Enter when the pad (or wrap) is focused — keyboard players.
-    function onKey(e) {
-      if (e.key !== " " && e.key !== "Enter") return;
-      if (e.target !== pad && !root.contains(document.activeElement)) return;
-      // The focused button supplies one native click for Space or Enter.
-      // Cancelling Space here would suppress that click entirely.
-      if (e.target === pad) return;
-      e.preventDefault();
-      onPad();
-    }
-    life.listen(window, "keydown", onKey);
+    // Native button activation keeps mode controls separate from the pad.
 
     function interruptAttempt() {
       if (phase !== "wait" && phase !== "go") return;

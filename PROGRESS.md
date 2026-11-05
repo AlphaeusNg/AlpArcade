@@ -1300,3 +1300,15 @@ Validation: the focused Chromium regression failed before the fix and passed
 afterward, checking Space arming, Enter's early-hit foul and retained focus.
 The full npm gate and all 66 Chromium journeys passed. JavaScript syntax and
 whitespace checks passed.
+
+## 2026-11-06 — Keep Reaction Lab mode keys on their own buttons
+
+Space and Enter on a mode button select that mode without arming or fouling the
+reaction pad. Native activation handles each button; mode changes retain focus
+on the selected mode. The pad's own Space/Enter activation remains intact.
+Version 2026.11.06.1.
+
+Validation: the new mode-button Chromium regression failed before the fix. Full
+npm gate and all 67 Chromium journeys passed; both affected Reaction Lab
+journeys passed again after adding mode-focus restoration. Final npm, JavaScript
+syntax and whitespace checks passed.

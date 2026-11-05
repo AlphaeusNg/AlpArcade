@@ -1509,3 +1509,16 @@ test("Reaction Lab accepts Space and Enter on its focused pad", async ({ page })
   await expect(page.locator('#rx-msg')).toContainText('Too soon');
   await expect(pad).toBeFocused();
 });
+
+
+test("Reaction Lab mode buttons do not trigger the reaction pad", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("alphaeus-arcade-v1", JSON.stringify({ xp: 10000 })));
+  await page.goto("/");
+  await page.locator('[data-game="reaction"]').click();
+  for (const [mode, key] of [["1", "Space"], ["2", "Enter"]]) {
+    await page.locator(`#rx-modes [data-m="${mode}"]`).press(key);
+    await expect(page.locator(`#rx-modes [data-m="${mode}"]`)).toHaveClass(/active/);
+    await expect(page.locator(`#rx-modes [data-m="${mode}"]`)).toBeFocused();
+    await expect(page.locator('#rx-msg')).toHaveText('Tap to arm');
+  }
+});
