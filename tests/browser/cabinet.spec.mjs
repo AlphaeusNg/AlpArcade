@@ -1493,3 +1493,19 @@ test("cabinet activation respects composed, consumed and browser shortcut keys",
   await expect(page).toHaveURL(/#play\/tictactoe$/);
   await expect(page.locator("#play-view")).toBeVisible();
 });
+
+test("Reaction Lab accepts Space and Enter on its focused pad", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("alphaeus-arcade-v1", JSON.stringify({ xp: 10000 }));
+  });
+  await page.goto("/");
+  await page.locator('[data-game="reaction"]').click();
+  const pad = page.locator('#rx-pad');
+  await pad.focus();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#rx-msg')).not.toHaveText('Tap to arm');
+  // Enter during the wait produces one foul, rather than arming another attempt.
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#rx-msg')).toContainText('Too soon');
+  await expect(pad).toBeFocused();
+});

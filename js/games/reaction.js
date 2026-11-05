@@ -177,9 +177,9 @@
     function onKey(e) {
       if (e.key !== " " && e.key !== "Enter") return;
       if (e.target !== pad && !root.contains(document.activeElement)) return;
-      // Avoid double-firing when Space activates a focused button via click.
-      if (e.target === pad && e.key === " ") e.preventDefault();
-      if (e.target === pad) return; // button will fire click
+      // The focused button supplies one native click for Space or Enter.
+      // Cancelling Space here would suppress that click entirely.
+      if (e.target === pad) return;
       e.preventDefault();
       onPad();
     }

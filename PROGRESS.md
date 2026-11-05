@@ -1289,3 +1289,14 @@ Lifecycle disposal removes both window and document listeners. Version 2026.11.0
 Validation: both corrected Chromium regressions failed before the fix. Full
 npm gate and all 65 Chromium journeys passed; the two focused journeys passed
 again with pageshow resume assertions. Syntax and whitespace checks passed.
+
+## 2026-11-05 — Restore Space activation in Reaction Lab
+
+Reaction Lab leaves Space activation on its focused pad to the native button.
+The previous key handler cancelled that native click, so Space could not arm the
+pad. Enter retains its native click and does not double-fire. Version 2026.11.05.3.
+
+Validation: the focused Chromium regression failed before the fix and passed
+afterward, checking Space arming, Enter's early-hit foul and retained focus.
+The full npm gate and all 66 Chromium journeys passed. JavaScript syntax and
+whitespace checks passed.
