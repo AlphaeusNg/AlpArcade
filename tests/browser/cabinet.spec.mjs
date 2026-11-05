@@ -788,7 +788,7 @@ test("snake paints a text pause cue when the page hides and freezes the score", 
       seen.push(String(text));
       return original(text, ...rest);
     };
-    document.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
     return {
       seen,
       eaten: document.querySelector("#snake-score").textContent,
@@ -800,6 +800,8 @@ test("snake paints a text pause cue when the page hides and freezes the score", 
   await expect(page.locator("#snake-pause-overlay")).toBeHidden();
   await page.waitForTimeout(450);
   await expect(page.locator("#snake-score")).toHaveText(frozen.eaten);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.locator("#snake-hint")).not.toContainText("Paused");
 });
 
 test("shooter paints a text pause cue when the page hides and freezes the score", async ({ page }) => {
@@ -828,7 +830,7 @@ test("shooter paints a text pause cue when the page hides and freezes the score"
       seen.push(String(text));
       return original(text, ...rest);
     };
-    document.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
     return {
       seen,
       score: document.querySelector("#sh-score").textContent,
@@ -840,6 +842,8 @@ test("shooter paints a text pause cue when the page hides and freezes the score"
   await expect(page.locator("#sh-pause-overlay")).toBeHidden();
   await page.waitForTimeout(450);
   await expect(page.locator("#sh-score")).toHaveText(frozen.score);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.locator("#sh-hint")).not.toContainText("Paused");
 });
 
 test("keeps Circuit Breaker's unchanged live power status stable between frames", async ({ page }) => {

@@ -1276,3 +1276,16 @@ Validation: a Chromium regression reproduced the unexpected close before the fix
 Cabinet Enter/Space activation ignores input-method composition, legacy key-code 229, consumed events and Ctrl/Meta/Alt chords. Ordinary keyboard activation still opens the cabinet through the existing lock checks. Version 2026.11.05.1.
 
 Validation: the new Chromium regression fails against the original handler and passes with the guard. Full unit/static gate and all 65 Chromium journeys passed; the focused activation regression passed again after before/after reproduction. Syntax and whitespace checks passed.
+
+## 2026-11-05 — Observe page transitions on the browser window
+
+Cabinet suspension now listens for pagehide/pageshow on the document's window,
+while visibility, freeze and resume retain their document listeners. Returning
+from a preserved page resumes the existing run through its suspension path.
+Corrected the Snake/Shooter regressions to dispatch browser page-transition
+events on window; the previous document-only fixtures masked missed events.
+Lifecycle disposal removes both window and document listeners. Version 2026.11.05.2.
+
+Validation: both corrected Chromium regressions failed before the fix. Full
+npm gate and all 65 Chromium journeys passed; the two focused journeys passed
+again with pageshow resume assertions. Syntax and whitespace checks passed.

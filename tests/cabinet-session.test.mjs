@@ -183,6 +183,8 @@ assert.equal(JSON.stringify(secondLife.snapshot()), JSON.stringify({
 }));
 
 const doc = target();
+const page = target();
+doc.defaultView = page;
 doc.hidden = false;
 doc.visibilityState = "visible";
 const life = createLifecycle();
@@ -191,16 +193,18 @@ bindSuspension(life, doc, (reason) => reasons.push(reason));
 doc.hidden = true;
 doc.visibilityState = "hidden";
 doc.dispatch("visibilitychange");
-doc.dispatch("pagehide");
+page.dispatch("pagehide");
 doc.dispatch("freeze");
 doc.hidden = false;
 doc.visibilityState = "visible";
 doc.dispatch("visibilitychange");
-doc.dispatch("pageshow");
+page.dispatch("pageshow");
 doc.dispatch("resume");
 assert.equal(reasons.join(","), "hidden,pagehide,freeze,visible,pageshow,resume");
 life.dispose();
 doc.dispatch("visibilitychange");
+page.dispatch("pagehide");
+page.dispatch("pageshow");
 assert.equal(reasons.length, 6, "a left cabinet must not keep suspension listeners");
 
 const games = {

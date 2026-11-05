@@ -202,13 +202,14 @@
     if (!life || !doc || typeof onEvent !== "function" || typeof life.listen !== "function") {
       return function noop() {};
     }
+    const pageTarget = doc.defaultView || global;
     const unlisteners = [
       life.listen(doc, "visibilitychange", () => {
         onEvent(doc.hidden || doc.visibilityState === "hidden" ? "hidden" : "visible");
       }),
-      life.listen(doc, "pagehide", () => onEvent("pagehide")),
+      life.listen(pageTarget, "pagehide", () => onEvent("pagehide")),
       life.listen(doc, "freeze", () => onEvent("freeze")),
-      life.listen(doc, "pageshow", () => onEvent("pageshow")),
+      life.listen(pageTarget, "pageshow", () => onEvent("pageshow")),
       life.listen(doc, "resume", () => onEvent("resume")),
     ];
     return function unbind() {
