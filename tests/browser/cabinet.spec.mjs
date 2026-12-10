@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 
 const runtimeErrors = new WeakMap();
 const FREE_CABINET_IDS = ["snake", "tictactoe", "tapper", "breaker"];
@@ -71,6 +72,45 @@ test("initializes the lobby without waiting for Google Fonts", async ({ page }) 
   await navigation;
   await expect(page.locator('link[href^="https://fonts.googleapis.com/"]')).toHaveAttribute("media", "all");
 });
+
+for (const allUnlocked of [false, true]) {
+  test(`cabinet names match visible labels with ${allUnlocked ? "all cabinets unlocked" : "default locks"}`, async ({ page }) => {
+    if (allUnlocked) {
+      await page.addInitScript(() => {
+        localStorage.setItem("alphaeus-arcade-v1", JSON.stringify({
+          xp: 10000,
+          highScores: { snake: { best: 12 } },
+        }));
+      });
+    }
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const cabinets = page.locator(".cabinet[data-game]");
+    await expect(cabinets).toHaveCount(8);
+    await expect(page.locator(".cabinet.is-locked")).toHaveCount(allUnlocked ? 0 : 4);
+    if (allUnlocked) {
+      await expect(page.locator('[data-game="snake"] .cab-best')).toHaveText("Best 12 pts");
+    }
+    for (const cabinet of await cabinets.all()) {
+      const parts = [];
+      for (const selector of [".cab-body strong", ".cab-desc", ".cab-best"]) {
+        const part = cabinet.locator(selector);
+        await expect(part).toBeVisible();
+        parts.push((await part.innerText()).replace(/\s+/g, " ").trim());
+      }
+      const game = await cabinet.getAttribute("data-game");
+      const suffix = !allUnlocked && !FREE_CABINET_IDS.includes(game) ? " locked" : "";
+      await expect(cabinet).toHaveAccessibleName(`Play ${parts.join(" ")}${suffix}`);
+    }
+
+    await page.addScriptTag({
+      path: fileURLToPath(new URL("../../node_modules/axe-core/axe.min.js", import.meta.url)),
+    });
+    const { violations } = await page.evaluate(() => window.axe.run({
+      runOnly: ["label-content-name-mismatch"],
+    }));
+    expect(violations).toEqual([]);
+  });
+}
 
 test("locked cabinets keep identity and stay unplayable", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
