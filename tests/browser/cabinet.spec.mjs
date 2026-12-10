@@ -47,6 +47,29 @@ test.afterEach(async ({ page }) => {
   expect(runtimeErrors.get(page), "unexpected browser runtime errors").toEqual([]);
 });
 
+test("the home page has one visible level-one heading", async ({ page }) => {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const heading = page.locator("h1");
+  const about = page.locator("#lobby-about");
+
+  await expect(about.locator(".intro-title")).toBeHidden();
+  await expect(heading).toHaveCount(1);
+  await expect(heading).toBeVisible();
+  await expect(heading).toHaveText("AlpArcade");
+
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("../../node_modules/axe-core/axe.min.js", import.meta.url)),
+  });
+  const { violations } = await page.evaluate(() => window.axe.run({
+    runOnly: ["page-has-heading-one"],
+  }));
+  expect(violations).toEqual([]);
+
+  await openFold(page, "#lobby-about");
+  await expect(about.locator(".intro-title")).toBeVisible();
+  await expect(heading).toHaveCount(1);
+});
+
 test("initializes the lobby without waiting for Google Fonts", async ({ page }) => {
   let releaseFont;
   let sawFontRequest;

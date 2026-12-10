@@ -28,7 +28,7 @@
     font-size: 0.65rem;
   }
 
-  .brand strong {
+  .brand .brand-title {
     font-size: 0.82rem;
   }
 
@@ -404,7 +404,7 @@ summary.icon-control.icon-control::before {
 @media (max-width: 720px) {
   .topbar { gap: var(--icon-btn-gap); }
   .brand { min-width: 0; flex-shrink: 1; }
-  .brand strong { font-size: 0.75rem; }
+  .brand .brand-title { font-size: 0.75rem; }
 }
 /* Let native details' content box participate in the shared disclosure grid. */
 .lobby-fold-row .lobby-fold::details-content { display: contents; }
