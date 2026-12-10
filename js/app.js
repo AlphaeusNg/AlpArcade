@@ -424,7 +424,6 @@
       const locked = cabinetIsLocked(id);
       card.classList.toggle("is-locked", !!locked);
       card.setAttribute("aria-disabled", locked ? "true" : "false");
-      card.setAttribute("aria-label", locked ? `${g.label} locked` : `Play ${g.label}`);
       if (locked) {
         card.setAttribute("tabindex", "0");
         card.setAttribute("aria-describedby", `cab-lock-${id}`);
@@ -447,17 +446,20 @@
       } else if (lockEl) {
         lockEl.remove();
       }
-      let bestEl = card.querySelector(".cab-best");
+      const body = card.querySelector(".cab-body");
+      let bestEl = body.querySelector(".cab-best");
       if (!bestEl) {
         bestEl = document.createElement("span");
         bestEl.className = "cab-best mono";
-        card.querySelector(".cab-body")?.appendChild(bestEl);
+        body.appendChild(bestEl);
       }
       const hs = state.highScores[id];
       const bestLabel = ArcadeScores.formatBest?.(id, hs) || "No runs yet";
       bestEl.textContent = bestLabel === "No runs yet" || bestLabel === "No wins yet"
         ? bestLabel
         : `Best ${bestLabel}`;
+      const visibleText = body.innerText.replace(/\s+/g, " ").trim();
+      card.setAttribute("aria-label", `Play ${visibleText}${locked ? " locked" : ""}`);
     });
     paintQuickRow();
     window.ArcadeDiscovery?.refresh();
