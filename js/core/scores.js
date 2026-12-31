@@ -738,8 +738,7 @@
    * Merge cloud high scores into local (keep better best per game).
    * Also takes max of xp / gamesPlayed when provided.
    */
-  function mergeHighScores(remoteHighScores, meta = {}) {
-    const state = load();
+  function mergeScoreState(state, remoteHighScores, meta = {}) {
     const remote = remoteHighScores && typeof remoteHighScores === "object" ? remoteHighScores : {};
     let changed = false;
 
@@ -843,8 +842,22 @@
       changed = true;
     }
 
-    if (changed) save(state);
+    return changed;
+  }
+
+  function mergeHighScores(remoteHighScores, meta = {}) {
+    const state = load();
+    if (mergeScoreState(state, remoteHighScores, meta)) save(state);
     return load();
+  }
+
+  // Work on a fresh snapshot so transaction retries never publish speculative state.
+  function previewCloudScores(...snapshots) {
+    const state = load();
+    for (const remote of snapshots) {
+      if (remote) mergeScoreState(state, remote.highScores, remote);
+    }
+    return state;
   }
 
   /** UTF-8 safe base64 (avoids deprecated escape/unescape). */
@@ -923,6 +936,7 @@
     getState,
     setPlayerName,
     mergeHighScores,
+    previewCloudScores,
     fairNativeScore,
     getJubeatBests,
     submitScore,

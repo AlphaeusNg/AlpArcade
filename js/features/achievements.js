@@ -210,9 +210,8 @@
     return { unlocked: {}, seen: {} };
   }
 
-  function mergeUnlocked(cloudMap) {
-    if (!isRecord(cloudMap)) return [];
-    const state = load();
+  function mergeUnlockMap(state, cloudMap) {
+    if (!isRecord(cloudMap)) return { added: [], changed: false };
     const added = [];
     let changed = false;
     for (const [id, at] of Object.entries(cloudMap)) {
@@ -227,6 +226,18 @@
         changed = true;
       }
     }
+    return { added, changed };
+  }
+
+  function previewCloudUnlocks(...maps) {
+    const state = load();
+    for (const map of maps) mergeUnlockMap(state, map);
+    return state.unlocked;
+  }
+
+  function mergeUnlocked(cloudMap) {
+    const state = load();
+    const { added, changed } = mergeUnlockMap(state, cloudMap);
     if (changed) save(state);
     return added;
   }
@@ -363,6 +374,7 @@
     isUnlocked,
     getUnlockedMap,
     mergeUnlocked,
+    previewCloudUnlocks,
     resetAll,
     evaluateAfterRun,
     isGameUnlocked,

@@ -20,6 +20,7 @@ function loadCloud({
   scoreDeleteFails = [],
   scoreSetFails = [],
 } = {}) {
+  const hooks = {};
   const calls = [];
   const writes = [];
   const configured = player !== undefined || profileDeleteFails || profileKeepFails || progressDeleteFails ||
@@ -47,9 +48,20 @@ function loadCloud({
   }
   const diagnostics = [];
   const capture = (...args) => diagnostics.push(inspect(args, { depth: null }));
-  const context = { window: global, console: { log() {}, warn: capture, error: capture } };
+  const context = { window: global, console: { log: capture, warn: capture, error: capture } };
   if (configured) {
+    const storage = new Map();
+    context.localStorage = {
+      getItem: (key) => storage.get(key),
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    };
+    for (const file of ["js/core/scores.js", "js/features/achievements.js"]) {
+      vm.runInNewContext(readFileSync(join(root, file), "utf8"), context);
+    }
+    global.ArcadeScores.setPlayerName("Tester");
     context.firebase = fakeFirebase({
+      hooks,
       player,
       calls,
       writes,
@@ -63,10 +75,12 @@ function loadCloud({
     });
   }
   vm.runInNewContext(source, context);
-  return { cloud: global.ArcadeCloud, calls, writes, diagnostics };
+  return { cloud: global.ArcadeCloud, calls, writes, diagnostics, hooks,
+    scores: global.ArcadeScores, badges: global.ArcadeAchievements, auth: context.firebase?.auth() };
 }
 
 function fakeFirebase({
+  hooks,
   player = { username: "Tester" },
   calls,
   writes,
@@ -84,16 +98,42 @@ function fakeFirebase({
     providerData: [{ providerId: "google.com" }],
     async getIdToken() {
       calls.push("token");
+      hooks.token?.();
       return "token";
     },
   };
+  const auth = { currentUser: liveUser, onAuthStateChanged() {} };
   const db = {
+    async runTransaction(callback) {
+      calls.push("transaction");
+      const pending = [];
+      const result = await callback({
+        get(ref) {
+          assert.equal(pending.length, 0, "all reads must precede writes");
+          return ref.get();
+        },
+        set(ref, data, options) {
+          pending.push(() => ref.set(data, options));
+        },
+      });
+      if (hooks.retry?.()) return db.runTransaction(callback);
+      if (hooks.reject) throw new Error("transaction denied");
+      for (const commit of pending) await commit();
+      hooks.committed?.();
+      return result;
+    },
     collection(collection) {
       return {
         doc(id) {
           return {
             async get() {
               calls.push(`get:${collection}/${id}`);
+              if (collection === "progress") {
+                const snapshot = structuredClone(hooks.progress);
+                hooks.readProgress?.();
+                return { exists: !!snapshot, data: () => snapshot };
+              }
+              if (collection === "scores") hooks.readScore?.();
               if (collection === "players") {
                 return { exists: !!player, data: () => ({ ...player }) };
               }
@@ -113,6 +153,9 @@ function fakeFirebase({
               }
               if (collection === "scores" && scoreSetFails.includes(id)) {
                 throw new Error("score zero denied");
+              }
+              if (collection === "progress") {
+                hooks.progress = { ...(options?.merge ? hooks.progress : {}), ...structuredClone(data) };
               }
               if (collection === "players" && player) Object.assign(player, data);
             },
@@ -143,7 +186,7 @@ function fakeFirebase({
   return {
     apps: [{}],
     firestore: () => db,
-    auth: () => ({ currentUser: liveUser, onAuthStateChanged() {} }),
+    auth: () => auth,
   };
 }
 
@@ -222,7 +265,7 @@ function fakeFirebase({
   assert.equal(result.scores.reaction, "absent", "missing public-score rows remain explicit no-ops");
   assert.ok(calls.includes("set:progress/user-1"), "progress fallback write is attempted");
   assert.ok(calls.includes(`set:scores/${scoreId}`), "public-score fallback write is attempted");
-  const progressWrite = writes.find((write) => write.collection === "progress");
+  const progressWrite = writes.findLast((write) => write.collection === "progress");
   const scoreWrite = writes.find((write) => write.id === scoreId);
   assert.equal(progressWrite.data.xp, 0, "progress fallback removes retained XP");
   assert.deepEqual(progressWrite.data.highScores, {}, "progress fallback removes retained bests");
@@ -316,3 +359,118 @@ function assertPrivateWrites({ writes, diagnostics }, operation) {
 }
 
 console.log("Cloud profile privacy contracts passed.");
+
+async function signedInFixture() {
+  const fixture = loadCloud({ player: { username: "Tester" } });
+  assert.equal(await fixture.cloud.init(), true);
+  fixture.writes.length = 0;
+  fixture.calls.length = 0;
+  return fixture;
+}
+
+function remoteProgress() {
+  return {
+    xp: 500, gamesPlayed: 30, email: "legacy@example.com",
+    highScores: { snake: { best: 200 }, reaction: { best: 190 } },
+    achievements: { "snake-150": 20, "first-run": 5 },
+  };
+}
+
+for (const best of [50, 300]) {
+  const { cloud, scores, badges, hooks, writes, calls } = await signedInFixture();
+  scores.mergeHighScores({ snake: { best }, reaction: { best: 250 } }, { xp: 100, gamesPlayed: 4 });
+  badges.mergeUnlocked({ "first-run": 10, "snake-50": 15 });
+  hooks.progress = remoteProgress();
+  assert.equal((await cloud.saveRunToCloud("snake", best)).ok, true);
+  for (const state of [hooks.progress, scores.getState()]) {
+    assert.equal(state.xp, 500);
+    assert.equal(state.gamesPlayed, 30);
+    assert.equal(state.highScores.snake.best, Math.max(200, best));
+    assert.equal(state.highScores.reaction.best, 190);
+  }
+  for (const map of [hooks.progress.achievements, badges.getUnlockedMap()]) {
+    assert.deepEqual({ ...map }, { "first-run": 5, "snake-50": 15, "snake-150": 20 });
+  }
+  assert.equal(hooks.progress.email, "legacy@example.com");
+  assert.ok(calls.includes("transaction"));
+  for (const { data } of writes) assert.doesNotMatch(JSON.stringify(data), /"email":|@example/i);
+}
+
+{
+  const { cloud, scores, hooks, calls } = await signedInFixture();
+  hooks.progress = remoteProgress();
+  hooks.readProgress = () => {
+    hooks.progress.xp = 900;
+    hooks.progress.highScores.snake.best = 400;
+  };
+  assert.equal((await cloud.syncAccountProgress()).ok, true);
+  assert.equal(hooks.progress.xp, 900);
+  assert.equal(scores.getState().highScores.snake.best, 400);
+  assert.ok(calls.includes("transaction"));
+}
+
+{
+  const { cloud, scores, hooks, badges } = await signedInFixture();
+  hooks.progress = remoteProgress();
+  hooks.retry = () => {
+    hooks.retry = null;
+    assert.equal(scores.getState().xp, 0);
+    hooks.progress.xp = 700;
+    return true;
+  };
+  hooks.committed = () => {
+    scores.mergeHighScores({ snake: { best: 600 } }, { gamesPlayed: 45 });
+    badges.mergeUnlocked({ "ttt-win": 40 });
+  };
+  assert.equal((await cloud.saveRunToCloud("snake", 50)).ok, true);
+  assert.equal(hooks.progress.xp, 700);
+  assert.equal(scores.getState().xp, 700);
+  assert.equal(scores.getState().gamesPlayed, 45);
+  assert.equal(scores.getState().highScores.snake.best, 600);
+  assert.equal(badges.getUnlockedMap()["ttt-win"], 40);
+}
+
+{
+  const { cloud, hooks, auth, writes } = await signedInFixture();
+  hooks.readScore = () => { auth.currentUser = { ...auth.currentUser, uid: "user-2" }; };
+  assert.equal((await cloud.saveRunToCloud("snake", 50)).ok, false);
+  assert.deepEqual(writes, []);
+}
+
+{
+  const { cloud, hooks, auth, writes } = loadCloud({ player: null });
+  hooks.token = () => { auth.currentUser = null; };
+  await cloud.init();
+  assert.deepEqual(writes, [], "sign-out during username provisioning prevents all writes");
+}
+
+{
+  const { cloud, scores, hooks, auth, writes } = await signedInFixture();
+  hooks.progress = remoteProgress();
+  hooks.committed = () => { auth.currentUser = null; };
+  assert.equal((await cloud.syncAccountProgress()).ok, false);
+  assert.deepEqual(writes.map(({ collection }) => collection), ["progress"]);
+  assert.equal(scores.getState().xp, 0, "do not import after an account change at commit");
+}
+
+for (const failure of ["sign-out", "denied"]) {
+  const { cloud, hooks, scores, auth, writes } = await signedInFixture();
+  hooks.progress = remoteProgress();
+  let reads = 0;
+  hooks.readProgress = () => {
+    if (++reads === 2 && failure === "sign-out") auth.currentUser = null;
+  };
+  hooks.reject = failure === "denied";
+  assert.equal((await cloud.syncAccountProgress()).ok, false);
+  assert.deepEqual(writes, []);
+  assert.equal(scores.getState().xp, 0);
+}
+
+{
+  const { cloud, diagnostics } = await signedInFixture();
+  await cloud.probeWrite();
+  assert.match(diagnostics.join("\n"), /probe diagnostics/);
+  assert.doesNotMatch(diagnostics.join("\n"), /email|uid|expectedDocExample|tester@example|user-1/i);
+}
+
+console.log("Cloud transactional progress and probe privacy contracts passed.");
