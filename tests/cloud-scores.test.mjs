@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import vm from "node:vm";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(root, "js/services/cloud-scores.js"), "utf8");
 
 function loadCloud({
+  player,
   fail = [],
   missing = [],
   profileDeleteFails = false,
@@ -20,7 +22,7 @@ function loadCloud({
 } = {}) {
   const calls = [];
   const writes = [];
-  const configured = profileDeleteFails || profileKeepFails || progressDeleteFails ||
+  const configured = player !== undefined || profileDeleteFails || profileKeepFails || progressDeleteFails ||
     progressSetFails || existingScores.length || scoreDeleteFails.length || scoreSetFails.length;
   const global = configured
     ? {
@@ -43,9 +45,12 @@ function loadCloud({
   if (global.ArcadeScores) {
     global.ArcadeScores.getState = () => ({ playerName: "Tester", highScores: {} });
   }
-  const context = { window: global, console: { log() {}, warn() {} } };
+  const diagnostics = [];
+  const capture = (...args) => diagnostics.push(inspect(args, { depth: null }));
+  const context = { window: global, console: { log() {}, warn: capture, error: capture } };
   if (configured) {
     context.firebase = fakeFirebase({
+      player,
       calls,
       writes,
       profileDeleteFails,
@@ -58,10 +63,11 @@ function loadCloud({
     });
   }
   vm.runInNewContext(source, context);
-  return { cloud: global.ArcadeCloud, calls, writes };
+  return { cloud: global.ArcadeCloud, calls, writes, diagnostics };
 }
 
 function fakeFirebase({
+  player = { username: "Tester" },
   calls,
   writes,
   profileDeleteFails = false,
@@ -89,17 +95,18 @@ function fakeFirebase({
             async get() {
               calls.push(`get:${collection}/${id}`);
               if (collection === "players") {
-                return { exists: true, data: () => ({ username: "Tester", email: liveUser.email }) };
+                return { exists: !!player, data: () => ({ ...player }) };
               }
               return {
                 exists: collection === "scores" && existingScores.includes(id),
                 data: () => ({}),
               };
             },
-            async set(data) {
+            async set(data, options) {
+              writes.push({ collection, id, data: structuredClone(data), options });
               calls.push(`set:${collection}/${id}`);
               if (collection === "players" && profileKeepFails) {
-                throw new Error("profile keep denied");
+                throw new Error(`profile keep denied for ${liveUser.uid} ${liveUser.email}`);
               }
               if (collection === "progress" && progressSetFails) {
                 throw new Error("progress zero denied");
@@ -107,7 +114,7 @@ function fakeFirebase({
               if (collection === "scores" && scoreSetFails.includes(id)) {
                 throw new Error("score zero denied");
               }
-              writes.push({ collection, id, data });
+              if (collection === "players" && player) Object.assign(player, data);
             },
             async delete() {
               calls.push(`delete:${collection}/${id}`);
@@ -242,3 +249,70 @@ function fakeFirebase({
 }
 
 console.log("Cloud factory-reset honesty contracts passed (46 assertions).");
+
+function assertPrivateWrites({ writes, diagnostics }, operation) {
+  const players = writes.filter(({ collection }) => collection === "players");
+  assert.equal(players.length, 1, operation);
+  assert.equal(players[0].id, "user-1");
+  assert.equal(players[0].options?.merge, true);
+  assert.equal(players[0].data.username, "Tester");
+  assert.equal(typeof players[0].data.updatedAt, "number");
+  for (const { data } of writes) {
+    assert.doesNotMatch(JSON.stringify(data), /"email":|tester@example\.com/i, operation);
+  }
+  assert.doesNotMatch(diagnostics.join("\n"), /tester@example\.com|user-1/i, operation);
+}
+
+{
+  // Boot provisions a username when the signed-in user has no player document.
+  const fixture = loadCloud({ player: null });
+  assert.equal(await fixture.cloud.init(), true);
+  assertPrivateWrites(fixture, "create username");
+  assert.equal(fixture.cloud.getState().email, "tester@example.com");
+}
+
+{
+  // Normalizing a legacy name forces writeProgress to sync the player document.
+  const player = { username: " Tester ", email: "legacy@example.com" };
+  const fixture = loadCloud({ player });
+  assert.equal(await fixture.cloud.init(), true);
+  assertPrivateWrites(fixture, "sync profile");
+  assert.equal(player.email, "legacy@example.com");
+  assert.equal(fixture.cloud.getState().profile.email, "tester@example.com");
+}
+
+{
+  const scoreId = "user-1_snake";
+  const fixture = loadCloud({
+    player: { username: "Tester" },
+    existingScores: [scoreId],
+    scoreDeleteFails: [scoreId],
+  });
+  assert.equal(await fixture.cloud.init(), true);
+  const state = fixture.cloud.getState();
+  assert.equal(state.email, "tester@example.com");
+  assert.equal(state.profile.email, state.email);
+  assert.equal(fixture.writes.some(({ collection }) => collection === "players"), false);
+  assert.equal((await fixture.cloud.wipeAccountData()).players, "kept");
+  assert.ok(fixture.writes.some(({ collection, data }) => collection === "players" && data.wipedAt));
+  assert.ok(fixture.writes.some(({ collection }) => collection === "scores"));
+  assertPrivateWrites(fixture, "wipe and retain username");
+}
+
+{
+  const player = { username: "Tester", email: "legacy@example.com" };
+  const { cloud } = loadCloud({ player });
+  assert.equal(await cloud.init(), true);
+  assert.equal(cloud.getState().profile.email, "tester@example.com");
+  assert.equal(player.email, "legacy@example.com");
+}
+
+{
+  const fixture = loadCloud({ profileKeepFails: true });
+  assert.equal(await fixture.cloud.init(), true);
+  await assert.rejects(fixture.cloud.setUsername("Tester"), /profile keep denied/);
+  assert.match(fixture.diagnostics.join("\n"), /setUsername failed/);
+  assertPrivateWrites(fixture, "failed username write");
+}
+
+console.log("Cloud profile privacy contracts passed.");

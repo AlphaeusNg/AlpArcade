@@ -302,7 +302,7 @@
     if (!snap.exists) return null;
     const d = snap.data() || {};
     if (!d.username) return null;
-    return { username: d.username, email: d.email || null };
+    return { username: d.username, email: auth.currentUser?.email || null };
   }
 
   function subscribeLeaderboard(gameId) {
@@ -417,15 +417,12 @@
       await db.collection(PLAYERS).doc(user.uid).set(
         {
           username,
-          email: user.email || "",
           updatedAt: Date.now(),
         },
         { merge: true }
       );
     } catch (err) {
-      console.error("[ArcadeCloud] setUsername failed", err, {
-        uid: user.uid,
-        email: user.email,
+      console.error("[ArcadeCloud] setUsername failed", {
         providers: user.providerData?.map((p) => p.providerId),
       });
       throw new Error(friendlyError(err));
@@ -689,7 +686,7 @@
     if (name && (!profile?.username || profile.username !== name)) {
       try {
         await db.collection(PLAYERS).doc(uid).set(
-          { username: name, email: live.email || "", updatedAt: Date.now() },
+          { username: name, updatedAt: Date.now() },
           { merge: true }
         );
         profile = { username: name, email: live.email || null };
@@ -1013,7 +1010,7 @@
     } else if (keepUsername && keptName) {
       try {
         await db.collection(PLAYERS).doc(uid).set(
-          { username: keptName, email: live.email || "", updatedAt: Date.now(), wipedAt: Date.now() },
+          { username: keptName, updatedAt: Date.now(), wipedAt: Date.now() },
           { merge: true }
         );
         profile = { username: keptName, email: live.email || null };

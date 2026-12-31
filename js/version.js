@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
   global.SITE_VERSION = {
-    id: "2026.12.10.2",
+    id: "2026.12.31.1",
     repo: "AlpArcade",
     label: "arcade",
   };
