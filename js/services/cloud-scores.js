@@ -395,13 +395,13 @@
     notify();
   }
 
-  /**
-   * First-time username. Super short: 2–16 chars.
-   * Prefill suggestion from local player tag or Google name.
-   */
-  async function setUsername(rawName) {
-    // Always prefer live auth user
-    user = auth?.currentUser || user;
+  function requireAccount(uid) {
+    if (!uid || auth?.currentUser?.uid !== uid) throw new Error("Sign-in changed");
+  }
+
+  async function setUsername(rawName, uid = auth?.currentUser?.uid) {
+    requireAccount(uid);
+    user = auth.currentUser;
     if (!user || !db) throw new Error("Sign in first");
     const username = sanitizeUsername(rawName);
     if (username.length < 1) throw new Error("Username needs at least 1 character");
@@ -413,8 +413,9 @@
       /* continue with existing session */
     }
 
+    requireAccount(uid);
     try {
-      await db.collection(PLAYERS).doc(user.uid).set(
+      await db.collection(PLAYERS).doc(uid).set(
         {
           username,
           updatedAt: Date.now(),
@@ -423,11 +424,12 @@
       );
     } catch (err) {
       console.error("[ArcadeCloud] setUsername failed", {
-        providers: user.providerData?.map((p) => p.providerId),
+        providers: user?.providerData?.map((p) => p.providerId),
       });
       throw new Error(friendlyError(err));
     }
 
+    requireAccount(uid);
     profile = { username, email: user.email || null };
 
     try {
@@ -471,6 +473,10 @@
     }
     user = live;
 
+    const uid = opts.expectedUid ?? live.uid;
+    const changedAccount = { ok: false, reason: "auth-required", message: "Sign-in changed" };
+    if (live.uid !== uid) return changedAccount;
+
     const googleOk = user.providerData?.some((p) => p.providerId === "google.com");
     if (!googleOk) {
       return { ok: false, reason: "auth-required", message: "Use Google sign-in to save scores" };
@@ -479,7 +485,9 @@
     // Reload profile if missing
     if (!profile?.username) {
       try {
-        profile = await loadProfile(user.uid);
+        const loaded = await loadProfile(uid);
+        if (auth.currentUser?.uid !== uid) return changedAccount;
+        profile = loaded;
       } catch {
         /* ignore */
       }
@@ -507,7 +515,6 @@
       return { ok: false, reason: "bad-score", message: "Invalid rank score" };
     }
 
-    const uid = String(user.uid);
     const docId = scoreDocId(uid, gameId);
     const ref = db.collection(SCORES).doc(docId);
 
@@ -568,6 +575,7 @@
         timestamp: now,
       };
 
+      if (auth.currentUser?.uid !== uid) return changedAccount;
       await ref.set(payload);
       if (status !== "online") setStatus("online");
       return { ok: true, message: "Saved to cloud", improved: true };
@@ -623,28 +631,14 @@
     return out;
   }
 
-  function collectLocalProgressPayload() {
-    const scores = global.ArcadeScores?.getState?.() || {};
-    const unlocked = global.ArcadeAchievements?.getUnlockedMap?.() || {};
-    return {
-      username: profile?.username || scores.playerName || "Player",
-      playerName: scores.playerName || profile?.username || "Player",
-      xp: Number(scores.xp) || 0,
-      gamesPlayed: Number(scores.gamesPlayed) || 0,
-      highScores: scores.highScores || {},
-      achievements: unlocked,
-      clientAt: Date.now(),
-    };
-  }
-
   /**
    * Merge cloud progress into local storage (best-of scores, union achievements).
    */
   function applyCloudProgressLocally(cloud) {
     if (!cloud || typeof cloud !== "object") return { merged: false };
 
-    if (cloud.highScores && global.ArcadeScores?.mergeHighScores) {
-      global.ArcadeScores.mergeHighScores(cloud.highScores, {
+    if (global.ArcadeScores?.mergeHighScores) {
+      global.ArcadeScores.mergeHighScores(cloud.highScores || {}, {
         xp: cloud.xp,
         gamesPlayed: cloud.gamesPlayed,
         playerName: cloud.playerName || cloud.username,
@@ -663,44 +657,61 @@
     return snap.data() || null;
   }
 
-  async function writeProgress(payload) {
-    const live = auth?.currentUser;
-    if (!live?.uid || !db) throw new Error("Sign in first");
-    const uid = live.uid;
-    const name = sanitizeUsername(payload.username || payload.playerName || profile?.username || "Player");
-    const body = {
-      username: name,
-      playerName: name,
-      xp: Math.max(0, Math.floor(Number(payload.xp) || 0)),
-      gamesPlayed: Math.max(0, Math.floor(Number(payload.gamesPlayed) || 0)),
-      highScores: payload.highScores || {},
-      achievements:
-        payload.achievements && typeof payload.achievements === "object" ? payload.achievements : {},
-      clientAt: Date.now(),
-      userId: uid,
-    };
+  async function writeProgress(uid, initial = null) {
+    requireAccount(uid);
+    const live = auth.currentUser;
     await live.getIdToken(true);
-    await db.collection(PROGRESS).doc(uid).set(body, { merge: true });
+    const ref = db.collection(PROGRESS).doc(uid);
+    const body = await db.runTransaction(async (transaction) => {
+      requireAccount(uid);
+      const snap = await transaction.get(ref);
+      requireAccount(uid);
+      const latest = snap.exists ? snap.data() : null;
+      const scores = global.ArcadeScores.previewCloudScores(initial, latest);
+      const achievements = global.ArcadeAchievements.previewCloudUnlocks(
+        initial?.achievements, latest?.achievements
+      );
+      const name = sanitizeUsername(profile?.username || scores.playerName || "Player");
+      const merged = {
+        username: name,
+        playerName: name,
+        xp: scores.xp,
+        gamesPlayed: scores.gamesPlayed,
+        highScores: scores.highScores,
+        achievements,
+        clientAt: Date.now(),
+        userId: uid,
+      };
+      requireAccount(uid);
+      transaction.set(ref, merged, { merge: true });
+      return merged;
+    });
 
+    requireAccount(uid);
+    applyCloudProgressLocally(body);
+    const name = body.username;
     // Keep players/{uid} username in sync for leaderboard display
     if (name && (!profile?.username || profile.username !== name)) {
+      requireAccount(uid);
       try {
         await db.collection(PLAYERS).doc(uid).set(
           { username: name, updatedAt: Date.now() },
           { merge: true }
         );
+        requireAccount(uid);
         profile = { username: name, email: live.email || null };
       } catch {
         /* non-fatal */
       }
     }
+    requireAccount(uid);
     return body;
   }
 
   /**
    * Push every local personal best to the public scores collection.
    */
-  async function pushAllBestsToScores() {
+  async function pushAllBestsToScores(uid) {
     const state = global.ArcadeScores?.getState?.();
     if (!state?.highScores) return { pushed: 0 };
     let pushed = 0;
@@ -712,6 +723,7 @@
       if (g?.higherIsBetter && Number(best) <= 0 && gameId !== "tictactoe") continue;
       if (!g?.higherIsBetter && !Number.isFinite(Number(best))) continue;
       const result = await submitCloudScore(gameId, Number(best), { ...hs, sync: true }, {
+        expectedUid: uid,
         force: true,
         isHighScore: true,
         quiet: true,
@@ -725,7 +737,7 @@
   }
 
   /**
-   * Full account sync: pull cloud → merge local → write progress + public bests.
+   * Full account sync: read cloud → transact progress → merge locally → post bests.
    * Safe to call often; designed for signed-in sessions only.
    */
   let syncLock = null;
@@ -735,10 +747,13 @@
       const live = auth?.currentUser;
       if (!live?.uid || !db) return { ok: false, reason: "auth-required" };
 
+      const uid = live.uid;
       user = live;
       if (!profile?.username) {
         try {
-          profile = await loadProfile(live.uid);
+          const loaded = await loadProfile(uid);
+          if (auth.currentUser?.uid !== uid) return { ok: false, reason: "auth-required" };
+          profile = loaded;
         } catch {
           /* ignore */
         }
@@ -746,7 +761,7 @@
       // Auto-provision username from local/Google so sync can proceed
       if (!profile?.username) {
         try {
-          await setUsername(suggestUsername());
+          await setUsername(suggestUsername(), uid);
         } catch (err) {
           return { ok: false, reason: "username-required", message: friendlyError(err) };
         }
@@ -754,12 +769,11 @@
 
       try {
         await live.getIdToken(true);
-        const remote = await fetchProgress(live.uid);
-        if (remote) applyCloudProgressLocally(remote);
-
-        const payload = collectLocalProgressPayload();
-        await writeProgress(payload);
-        const bests = await pushAllBestsToScores();
+        requireAccount(uid);
+        const remote = await fetchProgress(uid);
+        await writeProgress(uid, remote);
+        const bests = await pushAllBestsToScores(uid);
+        requireAccount(uid);
         if (status !== "online") setStatus("online");
         notify();
         return {
@@ -789,32 +803,35 @@
   async function saveRunToCloud(gameId, score, meta = {}, opts = {}) {
     const live = auth?.currentUser;
     if (!live?.uid) return { ok: false, reason: "auth-required" };
+    const uid = live.uid;
     user = live;
 
     if (!profile?.username) {
       try {
-        profile = await loadProfile(live.uid);
+        const loaded = await loadProfile(uid);
+        if (auth.currentUser?.uid !== uid) return { ok: false, reason: "auth-required" };
+        profile = loaded;
       } catch {
         /* ignore */
       }
     }
     if (!profile?.username) {
       try {
-        await setUsername(suggestUsername());
+        await setUsername(suggestUsername(), uid);
       } catch {
         return { ok: false, reason: "username-required", message: "Pick a username first" };
       }
     }
 
     const scoreResult = await submitCloudScore(gameId, score, meta, {
+      expectedUid: uid,
       force: !!opts.force,
       isHighScore: !!opts.isHighScore,
       quiet: true,
     });
 
     try {
-      const payload = collectLocalProgressPayload();
-      await writeProgress(payload);
+      await writeProgress(uid);
     } catch (err) {
       return {
         ok: false,
@@ -881,7 +898,8 @@
   async function probeWrite() {
     user = auth?.currentUser || user;
     const diag = getDiagnostics();
-    console.log("[ArcadeCloud] probe diagnostics", diag);
+    const { configured, enabled, sdkLoaded, status, ready, hallCount } = diag;
+    console.log("[ArcadeCloud] probe diagnostics", { configured, enabled, sdkLoaded, status, ready, hallCount });
     if (!user) return { ok: false, message: "Not signed in", diag };
     if (!profile?.username) {
       try {
